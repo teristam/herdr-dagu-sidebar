@@ -99,18 +99,35 @@ test("workflow trigger is an icon button with an accessible name, not visible Ru
     let proxy;
     proxy = new Proxy(node, {get(target, key) {
       if (key in target) return target[key];
+      if (key === "when") return (condition, apply) => { if (condition) apply(proxy); return proxy; };
       return (...args) => { target.calls.push([key, ...args]); return proxy; };
     }});
     elements.push(node);
     return proxy;
   };
   f.view.handle = {focus(){}};
+  f.view.confirming = null;
   f.view.workflowCard({...f.workflow, latestRun:{statusLabel:"not_started"}, schedule:[]}, 0, {});
   const button = elements.find(el => el.id === "dagu-run-0");
   assert.ok(button);
   assert.ok(button.calls.some(([method,label]) => method === "accessibility_label" && label === "Run daily-backup"));
   assert.ok(elements.some(el => el.id === "svg:mods/dagu-sidebar/play.svg"));
   assert.ok(!button.calls.some(([method,label]) => method === "child" && label === "Run"));
+  assert.equal(f.calls.length, 0);
+  const click = button.calls.find(([method]) => method === "on_click")[1];
+  click({}, f.cx);
+  assert.equal(f.view.confirming.name, "daily-backup");
+  elements.length = 0;
+  f.view.workflowCard({...f.workflow, latestRun:{statusLabel:"not_started"}, schedule:[]}, 0, {});
+  f.view.workflowCard({name:"another-workflow",latestRun:{statusLabel:"not_started"},schedule:[]}, 1, {});
+  const confirm = elements.find(el => el.id === "dagu-confirm-0");
+  const cancel = elements.find(el => el.id === "dagu-cancel-0");
+  assert.ok(confirm.calls.some(([method,label]) => method === "child" && label === "Confirm"));
+  assert.ok(cancel);
+  assert.ok(elements.some(el => el.id === "dagu-run-1")); // the rest of the list remains usable
+  assert.ok(!elements.some(el => el.id === "dagu-run-0"));
+  cancel.calls.find(([method]) => method === "on_click")[1]({}, f.cx);
+  assert.equal(f.view.confirming, null);
   assert.equal(f.calls.length, 0);
 });
 test("herdr-app check never starts helpers or polling", () => {

@@ -102,6 +102,7 @@ export function demoSnapshot(now = Date.now()) {
   }));
   return {
     server: "http://localhost:8080", demo: true, total: workflows.length, workflows,
+    dagFolder: {path:"/demo/dagu/dags",local:false,available:false},
     runs: workflows.filter(w => w.latestRun.dagRunId).map(w => w.latestRun)
       .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt)),
     updatedAt: new Date(now).toISOString(), warning: null, runsWarning: null,

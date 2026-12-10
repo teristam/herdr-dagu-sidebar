@@ -58,6 +58,11 @@ def dag_response():
     }
 
 class ReaderTests(unittest.TestCase):
+    def setUp(self):
+        location = patch.object(reader, 'folder_location', return_value={'path':'','local':True,'available':False})
+        location.start()
+        self.addCleanup(location.stop)
+
     def test_safe_server_urls(self):
         for value in ["http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"]:
             self.assertEqual(reader.server_url(value), value)
@@ -131,7 +136,7 @@ class ReaderTests(unittest.TestCase):
         responses = {"/api/v1/dags": (dag_response(), 200), "/api/v1/dag-runs": ({"dagRuns":[]}, 200)}
         with server(responses) as (base, _):
             env = {**os.environ, "DAGU_API_KEY":TOKEN}
-            result = subprocess.run([sys.executable, str(Path(reader.__file__)), "--server", base],
+            result = subprocess.run([sys.executable, str(Path(reader.__file__)), "--server", base, "--dagu-bin", "not-an-installed-test-binary"],
                                     env=env, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertNotIn(TOKEN, result.stdout + result.stderr)

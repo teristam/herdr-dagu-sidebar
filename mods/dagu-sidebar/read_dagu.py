@@ -95,6 +95,11 @@ def text(value, limit=300):
     return re.sub(r'[\x00-\x1f\x7f]', ' ', value)[:limit] if isinstance(value, str) else ''
 
 
+def folder_location(server, binary=None, home=None, config=None):
+    from dagu_location import dagu_directory
+    return dagu_directory(server, binary, home, config, environment)
+
+
 def run_summary(run):
     run = run if isinstance(run, dict) else {}
     return {name: text(run.get(name)) for name in (
@@ -128,7 +133,7 @@ def normalize_workflow(item):
     }
 
 
-def read_snapshot(server, key, key_env='DAGU_API_KEY', limit=12, workspace=None, now=None):
+def read_snapshot(server, key, key_env='DAGU_API_KEY', limit=12, workspace=None, now=None, dagu_bin=None, dagu_home=None, dagu_config=None):
     now = time.time() if now is None else now
     common = {'workspace': workspace} if workspace else {}
     dags_query = urlencode({**common, 'page': 1, 'perPage': limit, 'sort': 'lastRun', 'order': 'desc'})
@@ -150,7 +155,7 @@ def read_snapshot(server, key, key_env='DAGU_API_KEY', limit=12, workspace=None,
     count = pagination.get('totalRecords')
     total = count if isinstance(count, int) and count >= 0 else len(dags['dags'])
     return {
-        'server': server, 'demo': False, 'total': total,
+        'server': server, 'demo': False, 'total': total, 'dagFolder': folder_location(server, dagu_bin, dagu_home, dagu_config),
         'workflows': [normalize_workflow(item) for item in dags['dags'][:limit]],
         'runs': sorted([run_summary(run) for run in runs['dagRuns'][:8]], key=lambda run: run['startedAt'] or run['queuedAt'], reverse=True),
         'updatedAt': datetime.fromtimestamp(now, timezone.utc).isoformat(),
@@ -165,6 +170,9 @@ def main():
     parser.add_argument('--key-env', default='DAGU_API_KEY')
     parser.add_argument('--limit', type=int, default=12, choices=range(1, 51))
     parser.add_argument('--workspace')
+    parser.add_argument('--dagu-bin')
+    parser.add_argument('--dagu-home')
+    parser.add_argument('--dagu-config')
     args = parser.parse_args()
     if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', args.key_env):
         raise PanelError('Use an environment variable name, not an API key, in keyEnv.')
@@ -174,7 +182,7 @@ def main():
     key = environment(args.key_env)
     if key and (not isinstance(key, str) or '\n' in key or '\r' in key):
         raise PanelError('The API key environment variable has an invalid value.')
-    print(json.dumps(read_snapshot(server, key, args.key_env, args.limit, args.workspace)))
+    print(json.dumps(read_snapshot(server, key, args.key_env, args.limit, args.workspace, dagu_bin=args.dagu_bin, dagu_home=args.dagu_home, dagu_config=args.dagu_config)))
 
 
 if __name__ == '__main__':

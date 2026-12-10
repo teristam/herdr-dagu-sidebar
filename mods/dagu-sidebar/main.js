@@ -14,6 +14,7 @@ export default class DaguSidebar extends View {
     this.confirming = null;
     this.starting = false;
     this.action = null;
+    this.folderError = null;
     this.unknownNames = new Set();
     this.handle = cx.focus_handle();
     this.lastAttempt = 0;
@@ -64,6 +65,9 @@ export default class DaguSidebar extends View {
         if (this.config.server) args.push("--server", this.config.server);
         if (this.config.keyEnv) args.push("--key-env", this.config.keyEnv);
         if (this.config.workspace) args.push("--workspace", this.config.workspace);
+        if (this.config.daguBin) args.push("--dagu-bin", this.config.daguBin);
+        if (this.config.daguHome) args.push("--dagu-home", this.config.daguHome);
+        if (this.config.daguConfig) args.push("--dagu-config", this.config.daguConfig);
         const result = await exec(this.config.python || "python", args, { timeout: 18000 });
         let data;
         try { data = JSON.parse(result.stdout); }
@@ -72,6 +76,10 @@ export default class DaguSidebar extends View {
         if (!Array.isArray(data.workflows) || !Array.isArray(data.runs)) throw new Error("Unexpected Dagu metadata.");
         if (generation !== (this.generation ?? 0)) return;
         this.snapshot = data;
+        if (this.confirming) {
+          const current = data.workflows.find(w => w.name === this.confirming.name);
+          this.confirming = current && !current.invalid && !["running", "queued", "waiting"].includes(current.latestRun?.statusLabel) ? current : null;
+        }
         this.error = null;
       } catch (error) {
         if (generation !== (this.generation ?? 0)) return;
@@ -104,6 +112,22 @@ export default class DaguSidebar extends View {
     if (!this.demo) cx.open_url(url);
   }
 
+  openFolder(cx) {
+    const folder = this.snapshot?.dagFolder;
+    if (checking() || this.demo || !folder?.local || !folder?.available) return;
+    this.folderError = null;
+    cx.spawn(async cx => {
+      try {
+        const result = await exec(this.config.python || "python", [
+          `${appHome()}/mods/dagu-sidebar/open_folder.py`, "--server", this.snapshot.server, "--folder", folder.path,
+        ], { timeout: 6000 });
+        const response = JSON.parse(result.stdout);
+        if (result.code !== 0 || !response.opened) throw new Error();
+      } catch { this.folderError = "Could not open the local DAG folder."; }
+      cx.notify();
+    });
+  }
+
   workflowCard(workflow, index, t) {
     const run = workflow.latestRun;
     const schedule = scheduleInfo(workflow.schedule, workflow.suspended);
@@ -112,6 +136,7 @@ export default class DaguSidebar extends View {
       ? `${age(run.startedAt || run.queuedAt)}${elapsed ? ` · ${elapsed}` : ""}` : "No runs yet";
     const active = ["running", "queued", "waiting"].includes(run?.statusLabel);
     const blocked = this.starting || workflow.invalid || active || this.unknownNames.has(workflow.name);
+    const confirming = this.confirming?.name === workflow.name;
     return v_flex().w_full().min_w(0).py(5).rounded(7).gap(2)
       .child(Button.new(`dagu-workflow-${index}`).w_full().min_w(0).px(12).py(6).rounded(5)
         .text_color(t.foreground).hover(s => s.bg(t.hover))
@@ -125,16 +150,26 @@ export default class DaguSidebar extends View {
           .child(div().w_full().text_size(12).text_color(workflow.suspended ? t.blocked : t.muted)
             .truncate().tooltip(`${schedule.tooltip}\nRecurring times use Dagu's configured schedule timezone.`).child(schedule.label))))
       .child(h_flex().w_full().px(12).items_center().gap(8).text_size(11).text_color(t.dim)
-        .child(div().flex_1().min_w(0).truncate().tooltip(run?.startedAt || "No runs yet").child(workflow.invalid ? "Invalid definition" : last))
-        .child(this.button(`run-${index}`, "Run", cx => { this.confirming = workflow; this.handle.focus(); cx.notify(); }, t, "play").w(28).px(0)
-          .disabled(Boolean(blocked)).text_color(blocked ? t.dim : t.accent).accessibility_label(`Run ${workflow.name}`)
-          .tooltip(this.unknownNames.has(workflow.name) ? "Previous start outcome is unknown. Check the run in Dagu before reconnecting."
-            : active ? "This workflow already has an active run." : "Start once with default parameters — confirmation required")));
+        .child(div().flex_1().min_w(0).truncate().tooltip(run?.startedAt || "No runs yet")
+          .child(confirming ? this.demo ? "Sample · no run sent" : "Run once with defaults?" : workflow.invalid ? "Invalid definition" : last))
+        .when(confirming, el => el
+          .child(this.button(`cancel-${index}`, "Cancel run", cx => { this.confirming = null; cx.notify(); }, t, "cancel").w(27).px(0)
+            .accessibility_label(`Cancel run ${workflow.name}`).tooltip("Cancel — no workflow is started"))
+          .child(this.button(`confirm-${index}`, "Confirm", cx => this.startConfirmed(cx), t)
+            .disabled(Boolean(this.demo || blocked)).bg(this.demo || blocked ? t.raised : t.solid)
+            .text_color(this.demo || blocked ? t.dim : t.solid_foreground).accessibility_label(`Confirm run ${workflow.name}`)
+            .tooltip(this.demo ? "Sample data — starting is disabled"
+              : `Start ${workflow.name} once on ${this.snapshot.server} with default parameters and profile. The schedule is unchanged.${workflow.suspended ? " Its schedule is paused; a manual run still starts now." : ""}`)))
+        .when(!confirming, el => el
+          .child(this.button(`run-${index}`, "Run", cx => { this.confirming = workflow; this.handle.focus(); cx.notify(); }, t, "play").w(28).px(0)
+            .disabled(Boolean(blocked)).text_color(blocked ? t.dim : t.accent).accessibility_label(`Run ${workflow.name}`)
+            .tooltip(this.unknownNames.has(workflow.name) ? "Previous start outcome is unknown. Check the run in Dagu before reconnecting."
+              : active ? "This workflow already has an active run." : "Start once with default parameters — confirmation required"))));
   }
 
   startConfirmed(cx) {
     const workflow = this.confirming;
-    if (!workflow || this.demo || this.starting || this.unknownNames.has(workflow.name)) return;
+    if (!workflow || this.demo || this.starting || workflow.invalid || ["running", "queued", "waiting"].includes(workflow.latestRun?.statusLabel) || this.unknownNames.has(workflow.name)) return;
     this.confirming = null;
     this.starting = true;
     this.action = { kind: "pending", message: `Requesting a run of ${workflow.name}…` };
@@ -165,21 +200,6 @@ export default class DaguSidebar extends View {
     cx.notify();
   }
 
-  confirmation(t) {
-    const workflow = this.confirming;
-    return v_flex().w_full().p(14).gap(14)
-      .child(div().text_size(15).font_semibold().child(`Run ${workflow.name}?`))
-      .child(div().text_size(12).text_color(t.muted).child(this.demo
-        ? "Sample workflow — no start request can be sent in demo mode."
-        : `Starts once on ${this.snapshot.server}, using the workflow's default parameters and profile. The schedule is unchanged.`))
-      .when(workflow.suspended, el => el.child(div().text_size(12).text_color(t.blocked)
-        .child("Its schedule is paused. A manual run can still start immediately.")))
-      .child(h_flex().gap(8)
-        .child(this.button("cancel-run", "Cancel", cx => { this.confirming = null; cx.notify(); }, t))
-        .child(this.button("confirm-run", this.demo ? "Demo only" : "Start run", cx => this.startConfirmed(cx), t)
-          .bg(this.demo ? t.raised : t.solid).text_color(this.demo ? t.dim : t.solid_foreground).disabled(this.demo)));
-  }
-
   runCard(run, index, t) {
     const elapsed = duration(run);
     return Button.new(`dagu-run-${index}`).w_full().min_w(0).px(12).py(11).rounded(7)
@@ -202,6 +222,12 @@ export default class DaguSidebar extends View {
     const stale = Boolean(data && !this.demo && (this.error || Date.now() - Date.parse(data.updatedAt) > this.interval * 2));
     const serverName = data?.server?.replace(/^https?:\/\//, "") ?? "Dagu server";
     const updated = data?.updatedAt ? new Date(data.updatedAt).toTimeString().slice(0, 5) : null;
+    const folder = data?.dagFolder;
+    const folderLabel = folder?.path ? `DAGs · ${folder.path}` : folder?.local === false ? "DAGs · Remote server" : "DAGs · Config unavailable";
+    const folderHint = this.demo ? "Sample location — folder opening is disabled."
+      : folder?.available ? `Open DAG folder: ${folder.path}\nRead from Dagu config.`
+      : folder?.local === false ? "The DAG folder is on a remote server; it cannot be opened locally."
+      : "Could not resolve a local DAG folder from dagu config. Configure daguBin, daguHome or daguConfig to match the running server.";
     // Hidden-window polling pauses; resume on the first visible render, not via an animation timer.
     if (!checking() && !this.demo && window()?.visible !== false && (!this.wasVisible || Date.now() - this.lastAttempt > this.interval * 2)) {
       this.wasVisible = true;
@@ -232,28 +258,31 @@ export default class DaguSidebar extends View {
         .child(tabButton("runs", "Recent runs")))
       .when(Boolean(this.error), el => el.child(div().px(14).py(8).text_size(12).text_color(t.ansi1)
         .child(`${data ? "Showing previous data. " : ""}${this.error}`)))
+      .when(Boolean(this.folderError), el => el.child(div().px(14).pb(8).text_size(11).text_color(t.ansi1).child(this.folderError)))
       .when(Boolean(data?.warning), el => el.child(div().px(14).pb(8).text_size(11).text_color(t.blocked).child(data.warning)))
       .when(Boolean(this.action), el => el.child(v_flex().px(14).py(8).gap(6).text_size(12)
         .text_color(this.action.kind === "error" || this.action.kind === "unknown" ? t.ansi1 : t.muted)
         .child(div().child(this.action.message))
         .when(Boolean(this.action.run), el => el.child(this.button("inspect-run", "View run ↗", cx => this.open(runUrl(data.server, this.action.run), cx), t)))))
       .child(v_flex().id(`dagu-scroll-${this.tab}`).flex_1().min_h(0).min_w(0).px(4).pb(4).gap(2).overflow_y_scrollbar()
-        .when(Boolean(this.confirming), el => el.child(this.confirmation(t)))
         .when(!data, el => el.child(v_flex().p(14).gap(8)
           .child(div().font_semibold().child(this.loading ? "Reading your workflows…" : "Connect to Dagu"))
           .child(div().text_size(12).text_color(t.muted).child("Uses DAGU_URL (default localhost:8080) and DAGU_API_KEY from your environment. Browsing never starts a workflow; Run requires confirmation."))))
-        .when(Boolean(data) && !this.confirming && this.tab === "workflows", el => el
+        .when(Boolean(data) && this.tab === "workflows", el => el
           .children((data?.workflows ?? []).map((workflow, index) => this.workflowCard(workflow, index, t)))
           .when(data?.workflows.length === 0, el => el.child(div().p(14).text_color(t.muted).child("No workflows found in this workspace."))))
-        .when(Boolean(data) && !this.confirming && this.tab === "runs", el => el
+        .when(Boolean(data) && this.tab === "runs", el => el
           .when(Boolean(data?.runsWarning), el => el.child(div().p(14).text_color(t.ansi1).child(`Run history unavailable. ${data.runsWarning}`)))
           .when(!data?.runsWarning, el => el
             .children((data?.runs ?? []).map((run, index) => this.runCard(run, index, t)))
             .when(data?.runs.length === 0, el => el.child(v_flex().p(14).gap(6)
               .child(div().font_semibold().child("No recent runs"))
               .child(div().text_size(12).text_color(t.muted).child("No runs were returned for the past 7 days. Starting a workflow stays in Dagu.")))))))
-      .child(h_flex().h(30).flex_none().px(14).gap(8).items_center().border_t_1().border_color(t.border).text_size(10).text_color(t.dim)
-        .child(div().flex_1().min_w(0).truncate().child(this.demo ? "Preview only · live polling paused" : `${updated ? `Updated ${updated} · ` : ""}${Math.round(this.interval / 1000)}s refresh`))
-        .child(div().tooltip("Browsing reads up to 12 workflows and 8 runs from the past 7 days. Run requires confirmation and MCP run permission. No automatic retries, stops, or schedule edits.").child("CONFIRM TO RUN")));
+      .child(h_flex().h(32).flex_none().px(12).gap(6).items_center().border_t_1().border_color(t.border).text_size(10).text_color(t.muted)
+        .child(div().flex_1().min_w(0).truncate().tooltip(`${folderHint}\n${this.demo ? "Demo · live polling paused" : `${updated ? `Updated ${updated} · ` : ""}${Math.round(this.interval / 1000)}s refresh`}`).child(folderLabel))
+        .child(div().flex_none().text_color(t.dim).tooltip(updated ? `Updated ${updated}` : "No live update yet").child(this.demo ? "Demo" : `${Math.round(this.interval / 1000)}s`))
+        .child(this.button("folder", "Open DAG folder", cx => this.openFolder(cx), t, "folder").w(28).h(25).px(0)
+          .disabled(Boolean(this.demo || !folder?.local || !folder?.available))
+          .text_color(this.demo || !folder?.available ? t.dim : t.accent).tooltip(folderHint)));
   }
 }
