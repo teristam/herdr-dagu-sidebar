@@ -42,14 +42,30 @@ function fixture(response = {accepted:true,run:{name:"daily-backup",dagRunId:"on
   globalThis.__daguTestHost.exec = async (...args) => {
     calls.push(args);
     if (response instanceof Error) throw response;
-    return {code:response.accepted ? 0 : 1, stdout:JSON.stringify(response)};
+    return {code:response.accepted || response.opened ? 0 : 1, stdout:JSON.stringify(response)};
   };
   const view = new DaguSidebar();
   Object.assign(view, {config:{},snapshot:{server:"http://localhost:8080"},demo:false,
-    confirming:workflow,starting:false,unknownNames:new Set(),refreshCount:0});
+    confirming:workflow,starting:false,actions:new Map(),unknownNames:new Set(),refreshCount:0});
   view.refresh = () => { view.refreshCount++; };
   const cx = { notify(){}, spawn(fn){tasks.push(Promise.resolve().then(() => fn(cx)));} };
   return {view,cx,calls,workflow,settle:() => Promise.all(tasks)};
+}
+function captureElements() {
+  const elements = [];
+  globalThis.__daguTestHost.element = id => {
+    const node = {id, calls:[]};
+    let proxy;
+    proxy = new Proxy(node, {get(target, key) {
+      if (key === "id") return value => { target.id = value; return proxy; };
+      if (key in target) return target[key];
+      if (key === "when") return (condition, apply) => { if (condition) apply(proxy); return proxy; };
+      return (...args) => { target.calls.push([key, ...args]); return proxy; };
+    }});
+    elements.push(node);
+    return proxy;
+  };
+  return elements;
 }
 test("no confirmation and demo mode can never send a start", async () => {
   const f = fixture();
@@ -68,18 +84,65 @@ test("double click submits once, with explicit confirmation and no key in argv",
   f.view.startConfirmed(f.cx);
   await f.settle();
   assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0][1][0], "-B");
   assert.ok(f.calls[0][1].includes("--confirm"));
   assert.ok(f.calls[0][1].includes("daily-backup"));
-  assert.equal(f.view.action.kind, "success");
-  assert.equal(f.view.action.run.workspace, "ops");
+  assert.equal(f.view.actions.get(f.workflow.name).kind, "success");
+  assert.equal(f.view.actions.get(f.workflow.name).run.workspace, "ops");
   assert.equal(f.view.refreshCount, 1);
+});
+test("the workflow list stays visible while a start and its background refresh are pending", async () => {
+  const f = fixture();
+  delete f.view.refresh; // Exercise the real refresh, not the fixture's counter.
+  const snapshot = {server:"http://localhost:8080",total:1,workflows:[
+    {...f.workflow,schedule:[],latestRun:{statusLabel:"not_started"}},
+  ],runs:[],updatedAt:new Date().toISOString()};
+  Object.assign(f.view,{snapshot,tab:"workflows",interval:30000,lastAttempt:Date.now(),wasVisible:true,loading:false});
+  const replies = [];
+  globalThis.__daguTestHost.exec = (...args) => {
+    f.calls.push(args);
+    return new Promise(resolve => replies.push(resolve));
+  };
+  const assertVisible = () => {
+    const elements = captureElements();
+    f.view.render(f.cx);
+    const text = elements.flatMap(el => el.calls.filter(([method,value]) => method === "child" && typeof value === "string").map(([,value]) => value));
+    assert.ok(text.includes("daily-backup"));
+    assert.ok(!text.includes("Reading your workflows…"));
+    assert.equal(f.view.tab,"workflows");
+  };
+  f.view.startConfirmed(f.cx);
+  assert.equal(f.view.snapshot,snapshot);
+  await Promise.resolve();
+  assertVisible();
+  replies[0]({code:0,stdout:JSON.stringify({accepted:true,run:{name:f.workflow.name,dagRunId:"background-run"}})});
+  for (let i=0;i<10 && f.calls.length<2;i++) await Promise.resolve();
+  assert.equal(f.calls.length,2);
+  assert.equal(f.calls[1][1][0],"-B");
+  assert.ok(f.calls[1][1][1].endsWith("/read_dagu.py"));
+  assert.equal(f.view.loading,true);
+  assert.equal(f.view.snapshot,snapshot);
+  assertVisible();
+  replies[1]({code:0,stdout:JSON.stringify(snapshot)});
+  await f.settle();
+  assertVisible();
+  assert.equal(f.view.loading,false);
+});
+test("folder opening also disables Python bytecode writes", async () => {
+  const f = fixture({opened:true});
+  f.view.snapshot.dagFolder = {path:"/test/dags",local:true,available:true};
+  f.view.openFolder(f.cx);
+  await f.settle();
+  assert.equal(f.calls.length,1);
+  assert.equal(f.calls[0][1][0],"-B");
+  assert.ok(f.calls[0][1][1].endsWith("/open_folder.py"));
 });
 test("uncertain responses retain the receipt and block duplicate attempts", async () => {
   const f = fixture({error:"Unknown outcome",uncertain:true,run:{name:"daily-backup",dagRunId:"check-me"}});
   f.view.startConfirmed(f.cx);
   await f.settle();
-  assert.equal(f.view.action.kind, "unknown");
-  assert.equal(f.view.action.run.dagRunId, "check-me");
+  assert.equal(f.view.actions.get(f.workflow.name).kind, "unknown");
+  assert.equal(f.view.actions.get(f.workflow.name).run.dagRunId, "check-me");
   f.view.confirming = f.workflow;
   f.view.startConfirmed(f.cx);
   assert.equal(f.calls.length, 1);
@@ -88,7 +151,7 @@ test("a lost helper response is also uncertain, never automatically retried", as
   const f = fixture(new Error("helper timeout"));
   f.view.startConfirmed(f.cx);
   await f.settle();
-  assert.equal(f.view.action.kind, "unknown");
+  assert.equal(f.view.actions.get(f.workflow.name).kind, "unknown");
   assert.ok(f.view.unknownNames.has("daily-backup"));
   assert.equal(f.calls.length, 1);
 });
@@ -98,23 +161,12 @@ test("permission errors stay errors, not success, and mode changes cannot hide a
   f.view.setDemo(true, f.cx);
   assert.equal(f.view.demo, false);
   await f.settle();
-  assert.equal(f.view.action.kind, "error");
+  assert.equal(f.view.actions.get(f.workflow.name).kind, "error");
   assert.equal(f.calls.length, 1);
 });
 test("workflow trigger is an icon button with an accessible name, not visible Run text", () => {
   const f = fixture();
-  const elements = [];
-  globalThis.__daguTestHost.element = id => {
-    const node = {id, calls:[]};
-    let proxy;
-    proxy = new Proxy(node, {get(target, key) {
-      if (key in target) return target[key];
-      if (key === "when") return (condition, apply) => { if (condition) apply(proxy); return proxy; };
-      return (...args) => { target.calls.push([key, ...args]); return proxy; };
-    }});
-    elements.push(node);
-    return proxy;
-  };
+  const elements = captureElements();
   f.view.handle = {focus(){}};
   f.view.confirming = null;
   f.view.workflowCard({...f.workflow, latestRun:{statusLabel:"not_started"}, schedule:[]}, 0, {});
@@ -139,6 +191,56 @@ test("workflow trigger is an icon button with an accessible name, not visible Ru
   cancel.calls.find(([method]) => method === "on_click")[1]({}, f.cx);
   assert.equal(f.view.confirming, null);
   assert.equal(f.calls.length, 0);
+});
+test("last-run time opens the latest run, with the workflow workspace and no link for never-run/confirm text", () => {
+  const f = fixture();
+  f.view.confirming = null;
+  let elements = captureElements();
+  const workflow = {...f.workflow,schedule:[],latestRun:{name:"",dagRunId:"latest/run",statusLabel:"succeeded",startedAt:new Date().toISOString()}};
+  f.view.workflowCard(workflow,0,{});
+  const link = elements.find(el => el.id === "dagu-last-run-0");
+  assert.ok(link.calls.some(([method,label]) => method === "accessibility_label" && label === "Open latest run for daily-backup"));
+  const urls = [];
+  link.calls.find(([method]) => method === "on_click")[1]({}, {open_url:url => urls.push(url)});
+  assert.deepEqual(urls,["http://localhost:8080/dag-runs/daily-backup/latest%2Frun?workspace=ops"]);
+  f.view.confirming = workflow;
+  elements = captureElements();
+  f.view.workflowCard(workflow,0,{});
+  assert.ok(!elements.some(el => el.id === "dagu-last-run-0"));
+  f.view.confirming = null;
+  elements = captureElements();
+  f.view.workflowCard({...workflow,latestRun:{statusLabel:"not_started"}},0,{});
+  assert.ok(!elements.some(el => el.id === "dagu-last-run-0"));
+});
+test("run feedback is inside its own workflow row, not a top banner or another workflow", async () => {
+  const f = fixture();
+  f.view.startConfirmed(f.cx);
+  await f.settle();
+  const snapshot = {server:"http://localhost:8080",total:2,workflows:[
+    {...f.workflow,schedule:[],latestRun:{statusLabel:"not_started"}},
+    {name:"other-workflow",schedule:[],latestRun:{statusLabel:"not_started"}},
+  ],runs:[],updatedAt:new Date().toISOString()};
+  Object.assign(f.view,{snapshot,tab:"workflows",interval:30000,lastAttempt:Date.now(),wasVisible:true,loading:false});
+  f.view.actions.set("other-workflow",{kind:"error",message:"Other workflow denied."});
+  const elements = captureElements();
+  const root = f.view.render(f.cx);
+  const scroll = elements.find(el => el.id === "dagu-scroll-workflows");
+  const rows = scroll.calls.find(([method]) => method === "children")[1];
+  const descendants = node => [node,...node.calls.filter(([method]) => method === "child" || method === "children")
+    .flatMap(([,value]) => (Array.isArray(value) ? value : [value]).filter(child => child && Array.isArray(child.calls)))
+    .flatMap(descendants)];
+  const requested = elements.find(el => el.id === "dagu-feedback-daily-backup");
+  const denied = elements.find(el => el.id === "dagu-feedback-other-workflow");
+  assert.ok(descendants(rows[0]).some(node => node.calls === requested.calls));
+  assert.ok(!descendants(rows[1]).some(node => node.calls === requested.calls));
+  assert.ok(descendants(rows[1]).some(node => node.calls === denied.calls));
+  assert.ok(!root.calls.some(([method,node]) => method === "child" && node?.calls === requested.calls));
+  assert.ok(!elements.some(el => el.id === "dagu-inspect-run"));
+  const link = elements.find(el => el.id === "dagu-receipt-daily-backup");
+  assert.ok(link.calls.some(([method,label]) => method === "child" && label === "Run requested ↗"));
+  const urls = [];
+  link.calls.find(([method]) => method === "on_click")[1]({}, {open_url:url => urls.push(url)});
+  assert.deepEqual(urls,["http://localhost:8080/dag-runs/daily-backup/one-run?workspace=ops"]);
 });
 test("Dagu is hidden in the same panel stack as Files and Git, never a permanent block", () => {
   const layout = JSON.parse(readFileSync(new URL("../../layouts/dagu-sidebar.json", import.meta.url)));

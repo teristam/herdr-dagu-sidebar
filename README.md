@@ -25,9 +25,10 @@ For **just the panel**, copy only `mods/dagu-sidebar` and add `{"mod":"dagu-side
 
 ## Features
 
-- Up to 12 workflows by latest run (pinned first), with schedule and last-run status/duration.
+- Up to 12 workflows by latest run (pinned first), with schedule and last-run status/duration. Click the last-run time to open that exact run.
 - Eight recent runs from the past seven days; 30-second refresh and honest stale/error states.
 - Accessible play icons. Click one to replace it with **Confirm** and a cancel icon in that row. Uses default parameters/profile, a fresh run ID and singleton execution.
+- Starts and refreshes run in the background without replacing the loaded list. Requesting/requested/error feedback stays inside the corresponding workflow row, never in a top banner.
 - No automatic starts, stops, schedule changes or retries. An uncertain start blocks another attempt for that workflow in the current view instance.
 - The resolved DAG-directory status line and folder icon open an existing local directory in Explorer/Finder/the native file manager.
 - Workflow/run links open Dagu. Starts require **MCP run-control permission**; a read-only key can still browse.
@@ -54,7 +55,7 @@ Demo is labelled, pauses live polling and cannot start workflows or open folders
 
 ## Security and preserved panels
 
-Dagu metadata uses authenticated REST GETs. Only an explicit row **Confirm** calls `dagu_execute` over MCP; no local workflow execution fallback. The key stays inside the Python process, never argv, output or UI state. Display data excludes inputs, env, logs and schedule parameter overrides. Remote URLs require HTTPS; loopback HTTP is supported. Redirects are refused. Folder opening validates an absolute existing local path and uses no shell. No real workflow was started as part of this build's verification.
+All panel Python helpers launch with `-B`: no bytecode caches are written into Herdr's watched mod folder, so Confirm does not hot-reload the panel. Dagu metadata uses authenticated REST GETs. Only an explicit row **Confirm** calls `dagu_execute` over MCP; no local workflow execution fallback. The key stays inside the Python process, never argv, output or UI state. Display data excludes inputs, env, logs and schedule parameter overrides. Remote URLs require HTTPS; loopback HTTP is supported. Redirects are refused. Folder opening validates an absolute existing local path and uses no shell. No real workflow was started as part of this build's verification.
 
 This personal layout also includes source snapshots of existing mods, **not their private state**:
 
@@ -71,8 +72,8 @@ See [THIRD_PARTY.md](THIRD_PARTY.md). The Dagu config CLI should target an exist
 
 ```sh
 npm test
-python -m unittest discover -s mods/dagu-sidebar -p 'test_*.py' -v
-python -m unittest discover -s mods/codex-usage -p 'test_*.py' -v
+python -B -m unittest discover -s mods/dagu-sidebar -p 'test_*.py' -v
+python -B -m unittest discover -s mods/codex-usage -p 'test_*.py' -v
 ```
 
 JS tests need Node 22.15+; Node/npm are not runtime dependencies. Tests use loopback mock servers and mocked config/file-manager boundaries, not your live Dagu key or paid workflows. Native review uses `herdr-app shot` and `herdr-app check`, not a browser: this is GPUI.
