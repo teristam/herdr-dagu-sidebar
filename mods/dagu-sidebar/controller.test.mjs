@@ -1,16 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
+import { readFileSync } from "node:fs";
 
 // Link the actual native View class to inert host imports; never launch Herdr or a server.
 globalThis.__daguTestHost = { checking: false, exec: async () => ({}) };
 const sources = {
-  "gpui-kit": "export class View {}; export const div = () => globalThis.__daguTestHost.element(); export const svg = path => globalThis.__daguTestHost.element('svg:'+path);",
-  "gpui-base": "export const Button = {new:id => globalThis.__daguTestHost.element(id)}; export const h_flex = () => globalThis.__daguTestHost.element(); export const v_flex = () => globalThis.__daguTestHost.element();",
+  "gpui-kit": "export class View {}; export const div = () => globalThis.__daguTestHost.element(); export const svg = path => globalThis.__daguTestHost.element('svg:'+path); export const image = () => {};",
+  "gpui-base": "export const ScrollHandle = {}; export const Button = {new:id => globalThis.__daguTestHost.element(id)}; export const h_flex = () => globalThis.__daguTestHost.element(); export const v_flex = () => globalThis.__daguTestHost.element();",
   "herdr": `export const checking = () => globalThis.__daguTestHost.checking;
     export const exec = (...args) => globalThis.__daguTestHost.exec(...args);
     export const appHome = () => "/herdr";
     export const theme = () => ({});
+    export const run = (...args) => globalThis.__daguTestHost.run?.(...args);
+    export const layout = () => globalThis.__daguTestHost.layout;
+    export const spaces = () => [];
+    export const panes = () => [];
+    export const props = () => ({});
+    export const openOverlay = () => {};
+    export const shared = () => null;
+    export const settings = () => ({});
     export const window = () => ({visible:true});
     export const nextCommand = () => new Promise(() => {});`,
 };
@@ -23,6 +32,7 @@ const hooks = registerHooks({
   },
 });
 const { default: DaguSidebar } = await import("./main.js");
+const { default: Tabs } = await import("../tabs-graph/main.js");
 hooks.deregister();
 
 function fixture(response = {accepted:true,run:{name:"daily-backup",dagRunId:"one-run"}}) {
@@ -129,6 +139,26 @@ test("workflow trigger is an icon button with an accessible name, not visible Ru
   cancel.calls.find(([method]) => method === "on_click")[1]({}, f.cx);
   assert.equal(f.view.confirming, null);
   assert.equal(f.calls.length, 0);
+});
+test("Dagu is hidden in the same panel stack as Files and Git, never a permanent block", () => {
+  const layout = JSON.parse(readFileSync(new URL("../../layouts/dagu-sidebar.json", import.meta.url)));
+  const find = (node,id) => node.id === id ? node : (node.children ?? []).map(child => find(child,id)).find(Boolean);
+  const panel = find(layout,"panel"), stack = find(layout,"panel-body");
+  assert.equal(panel.hidden, true);
+  assert.ok(stack.children.some(child => child.id === "dagu" && child.content.mod === "dagu-sidebar"));
+  assert.equal(find(layout,"right-sidebar-upper").children.length, 1);
+  assert.equal(find(layout,"dagu").content.props.panelId, "panel");
+  const calls = [];
+  globalThis.__daguTestHost.layout = layout;
+  globalThis.__daguTestHost.run = (...args) => calls.push(args);
+  const tabs = new Tabs();
+  tabs.togglePanel("dagu");
+  assert.deepEqual(calls, [["layout.select",{stack:"panel-body",child:"dagu"}],["layout.show",{id:"panel"}]]);
+  calls.length = 0;
+  panel.hidden = false;
+  stack.active = "dagu";
+  tabs.togglePanel("dagu");
+  assert.deepEqual(calls, [["layout.hide",{id:"panel"}]]);
 });
 test("herdr-app check never starts helpers or polling", () => {
   globalThis.__daguTestHost.checking = true;

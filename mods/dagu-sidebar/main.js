@@ -1,11 +1,11 @@
 import { View, div, svg } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, nextCommand, theme, window } from "herdr";
+import { appHome, checking, exec, nextCommand, props as modProps, run, theme, window } from "herdr";
 import { age, demoSnapshot, duration, runUrl, scheduleInfo, statusInfo, workflowUrl } from "./model.js";
 
 export default class DaguSidebar extends View {
   init(props, cx) {
-    this.config = props ?? {};
+    this.config = { ...(props ?? {}), ...(modProps() ?? {}) };
     this.snapshot = null;
     this.demo = this.config.demo === true;
     this.loading = false;
@@ -247,8 +247,10 @@ export default class DaguSidebar extends View {
         .child(svg("mods/dagu-sidebar/dagu.svg").size(17).text_color(t.accent))
         .child(div().font_semibold().child("Dagu"))
         .child(div().flex_1())
-        .child(this.button("refresh", this.loading ? "Loading…" : "Refresh", cx => this.refresh(cx), t).disabled(this.loading))
-        .child(this.button("open", "Open ↗", cx => this.open(data.server, cx), t).disabled(!data || this.demo)))
+        .child(this.button("refresh", "Refresh Dagu", cx => this.refresh(cx), t, "refresh").w(27).px(0).disabled(this.loading).tooltip(this.loading ? "Refreshing Dagu…" : "Refresh Dagu"))
+        .child(this.button("open", "Open Dagu", cx => this.open(data.server, cx), t, "external").w(27).px(0).disabled(!data || this.demo).tooltip("Open Dagu dashboard"))
+        .when(Boolean(this.config.panelId), el => el.child(this.button("close-panel", "Close Dagu", () => run("layout.hide", {id:this.config.panelId}), t, "cancel")
+          .w(26).px(0).tooltip("Close Dagu panel"))))
       .child(h_flex().h(30).flex_none().px(14).gap(6).items_center().text_size(11)
         .child(div().size(5).rounded(3).bg(this.demo || stale ? t.blocked : data ? t.done : t.dim))
         .child(div().flex_1().min_w(0).truncate().text_color(this.demo || stale ? t.blocked : t.muted)

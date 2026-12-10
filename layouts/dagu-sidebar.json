@@ -128,17 +128,6 @@
                   "type": "column",
                   "children": [
                     {
-                      "id": "dagu-sidebar",
-                      "type": "block",
-                      "size": {
-                        "weight": 2
-                      },
-                      "min": 220,
-                      "content": {
-                        "mod": "dagu-sidebar"
-                      }
-                    },
-                    {
                       "id": "panel",
                       "type": "column",
                       "children": [
@@ -174,6 +163,16 @@
                                 "mod": "linear",
                                 "props": {
                                   "panel": true,
+                                  "panelId": "panel"
+                                }
+                              }
+                            },
+                            {
+                              "id": "dagu",
+                              "type": "block",
+                              "content": {
+                                "mod": "dagu-sidebar",
+                                "props": {
                                   "panelId": "panel"
                                 }
                               }
