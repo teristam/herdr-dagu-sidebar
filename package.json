@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test mods/dagu-sidebar/model.test.mjs mods/codex-usage/usage.test.mjs"
+    "test": "node --test mods/dagu-sidebar/model.test.mjs mods/dagu-sidebar/controller.test.mjs mods/codex-usage/usage.test.mjs"
   }
 }

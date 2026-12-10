@@ -75,13 +75,15 @@ def get_json(server, path, key, key_env):
                 raise PanelError('Dagu returned an unexpected response shape.')
             return data
     except HTTPError as error:
-        if error.code == 401:
+        code = error.code
+        error.close()
+        if code == 401:
             raise PanelError(f'Dagu authentication required. Set {key_env} to a valid read-only API key.') from None
-        if error.code == 403:
+        if code == 403:
             raise PanelError('Dagu denied this read. The API key needs workflow and run read access.') from None
-        if 300 <= error.code < 400:
+        if 300 <= code < 400:
             raise PanelError('Dagu redirected the request. Configure its final base URL directly.') from None
-        raise PanelError(f'Dagu returned HTTP {error.code}.') from None
+        raise PanelError(f'Dagu returned HTTP {code}.') from None
     except (URLError, TimeoutError, OSError):
         raise PanelError('Cannot reach Dagu. Check its URL and that the server is running.') from None
     except (ValueError, UnicodeError):
