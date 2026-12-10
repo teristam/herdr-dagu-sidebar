@@ -1,0 +1,9 @@
+{
+  "name": "herdr-dagu-sidebar",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test mods/dagu-sidebar/model.test.mjs mods/codex-usage/usage.test.mjs"
+  }
+}

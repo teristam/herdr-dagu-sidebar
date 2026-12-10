@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.error
+*.d.ts
+jsconfig.json
+.env
+.env.*
+*.local.*
+.private/
+node_modules/

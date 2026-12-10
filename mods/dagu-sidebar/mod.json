@@ -1,0 +1,20 @@
+{
+  "place": "none",
+  "focusable": true,
+  "palette": [
+    {
+      "title": "Dagu: refresh",
+      "command": "dagu-sidebar.refresh",
+      "words": "workflows schedule status"
+    },
+    {
+      "title": "Dagu: show sample data",
+      "command": "dagu-sidebar.demo",
+      "words": "preview demo"
+    },
+    {
+      "title": "Dagu: return to live server",
+      "command": "dagu-sidebar.live"
+    }
+  ]
+}
