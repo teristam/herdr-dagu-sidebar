@@ -132,17 +132,22 @@ export default class DaguSidebar extends View {
   workflowFeedback(workflow, t) {
     const action = this.actions.get(workflow.name);
     const inspect = action.run && action.kind !== "pending";
-    return v_flex().id(`dagu-feedback-${workflow.name}`).w_full().min_w(0).px(12).pb(5).gap(4).text_size(11)
-      .text_color(action.kind === "error" || action.kind === "unknown" ? t.ansi1 : t.muted)
-      .when(action.kind === "pending", el => el.child(h_flex().gap(6).items_center()
-        .child(svg("mods/dagu-sidebar/spinner.svg").size(11).text_color(t.working).spin(900))
-        .child(div().child(action.message))))
-      .when(action.kind !== "pending" && !(action.kind === "success" && inspect), el => el.child(div().child(action.message)))
-      .when(Boolean(inspect), el => el.child(Button.new(`dagu-receipt-${workflow.name}`).min_w(0).h(23).px(0).justify_start()
-        .text_size(11).text_color(t.accent).hover(s => s.text_color(t.foreground))
-        .accessibility_label(`View requested run for ${workflow.name}`).tooltip(`Run ${action.run.dagRunId}`)
+    const danger = action.kind === "error" || action.kind === "unknown";
+    const label = action.kind === "pending" ? "Requesting…"
+      : action.kind === "success" ? "Run requested"
+      : action.kind === "unknown" ? "Outcome unknown" : "Start failed";
+    const hint = `${action.message}${inspect ? `\nRun ${action.run.dagRunId}` : ""}`;
+    return h_flex().id(`dagu-feedback-${workflow.name}`).w_full().h(23).min_w(0).gap(4).items_center()
+      .text_size(11).text_color(danger ? t.ansi1 : t.muted).tooltip(hint)
+      .when(action.kind === "pending", el => el.child(svg("mods/dagu-sidebar/spinner.svg").size(11).flex_none().text_color(t.working).spin(900)))
+      .when(!inspect, el => el.child(div().min_w(0).truncate().child(label)))
+      .when(Boolean(inspect), el => el.child(Button.new(`dagu-receipt-${workflow.name}`).flex_1().min_w(0).h(23).px(0).justify_start()
+        .text_size(11).text_color(danger ? t.ansi1 : t.accent).hover(s => s.text_color(t.foreground))
+        .accessibility_label(`View requested run for ${workflow.name}. ${action.message}`).tooltip(hint)
         .on_click((_event, cx) => this.open(runUrl(this.snapshot.server, action.run), cx))
-        .child(action.kind === "success" ? "Run requested ↗" : "View run ↗")));
+        .child(h_flex().min_w(0).gap(3).items_center()
+          .child(div().min_w(0).truncate().child(label))
+          .child(svg("mods/dagu-sidebar/external.svg").size(9).flex_none()))));
   }
 
   workflowCard(workflow, index, t) {
@@ -166,16 +171,18 @@ export default class DaguSidebar extends View {
             .child(this.status(run, t)))
           .child(div().w_full().text_size(12).text_color(workflow.suspended ? t.blocked : t.muted)
             .truncate().tooltip(`${schedule.tooltip}\nRecurring times use Dagu's configured schedule timezone.`).child(schedule.label))))
-      .child(h_flex().w_full().px(12).items_center().gap(8).text_size(11).text_color(t.dim)
+      .child(h_flex().id(`dagu-footer-${index}`).w_full().h(27).flex_none().px(12).items_center().gap(8).text_size(11).text_color(t.dim)
         .when(!confirming && Boolean(run?.dagRunId), el => el
           .child(Button.new(`dagu-last-run-${index}`).flex_1().min_w(0).h(27).px(0).justify_start()
-            .text_size(11).text_color(t.muted).hover(s => s.text_color(t.accent)).disabled(this.demo)
+            .text_size(12).text_color(this.demo ? t.muted : t.accent).hover(s => s.text_color(t.foreground)).disabled(this.demo)
             .accessibility_label(`Open latest run for ${workflow.name}`)
             .tooltip(this.demo ? "Sample run — links are disabled" : `Open latest run · ${run.startedAt || run.queuedAt || run.dagRunId}`)
             .on_click((_event, cx) => this.open(runUrl(this.snapshot.server, {
               ...run, name: run.name || workflow.name, workspace: run.workspace || workflow.workspace,
             }), cx))
-            .child(div().truncate().child(last))))
+            .child(h_flex().min_w(0).gap(4).items_center()
+              .child(div().min_w(0).truncate().when(!this.demo, el => el.border_b(1).border_color(t.accent)).child(last))
+              .when(!this.demo, el => el.child(svg("mods/dagu-sidebar/external.svg").size(10).flex_none())))))
         .when(confirming || !run?.dagRunId, el => el
           .child(div().flex_1().min_w(0).truncate().tooltip(run?.startedAt || "No runs yet")
             .child(confirming ? this.demo ? "Sample · no run sent" : "Run once with defaults?" : workflow.invalid ? "Invalid definition" : last)))
@@ -188,11 +195,12 @@ export default class DaguSidebar extends View {
             .tooltip(this.demo ? "Sample data — starting is disabled"
               : `Start ${workflow.name} once on ${this.snapshot.server} with default parameters and profile. The schedule is unchanged.${workflow.suspended ? " Its schedule is paused; a manual run still starts now." : ""}`)))
         .when(!confirming, el => el
+          .child(h_flex().id(`dagu-status-slot-${index}`).w(112).h(23).flex_none().min_w(0)
+            .when(this.actions.has(workflow.name), el => el.child(this.workflowFeedback(workflow, t))))
           .child(this.button(`run-${index}`, "Run", cx => { this.confirming = workflow; this.handle.focus(); cx.notify(); }, t, "play").w(28).px(0)
             .disabled(Boolean(blocked)).text_color(blocked ? t.dim : t.accent).accessibility_label(`Run ${workflow.name}`)
             .tooltip(this.unknownNames.has(workflow.name) ? "Previous start outcome is unknown. Check the run in Dagu before reconnecting."
-              : active ? "This workflow already has an active run." : "Start once with default parameters — confirmation required"))))
-      .when(this.actions.has(workflow.name), el => el.child(this.workflowFeedback(workflow, t)));
+              : active ? "This workflow already has an active run." : "Start once with default parameters — confirmation required"))));
   }
 
   startConfirmed(cx) {

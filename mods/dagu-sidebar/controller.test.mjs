@@ -67,6 +67,11 @@ function captureElements() {
   };
   return elements;
 }
+function descendants(node) {
+  return [node,...node.calls.filter(([method]) => method === "child" || method === "children")
+    .flatMap(([,value]) => (Array.isArray(value) ? value : [value]).filter(child => child && Array.isArray(child.calls)))
+    .flatMap(descendants)];
+}
 test("no confirmation and demo mode can never send a start", async () => {
   const f = fixture();
   f.view.confirming = null;
@@ -197,8 +202,12 @@ test("last-run time opens the latest run, with the workflow workspace and no lin
   f.view.confirming = null;
   let elements = captureElements();
   const workflow = {...f.workflow,schedule:[],latestRun:{name:"",dagRunId:"latest/run",statusLabel:"succeeded",startedAt:new Date().toISOString()}};
-  f.view.workflowCard(workflow,0,{});
+  f.view.workflowCard(workflow,0,{accent:"#99c2ff",muted:"#667788"});
   const link = elements.find(el => el.id === "dagu-last-run-0");
+  assert.ok(link.calls.some(([method,color]) => method === "text_color" && color === "#99c2ff"));
+  assert.ok(link.calls.some(([method,size]) => method === "text_size" && size === 12));
+  assert.ok(descendants(link).some(node => node.calls.some(([method,width]) => method === "border_b" && width === 1)));
+  assert.ok(elements.some(el => el.id === "svg:mods/dagu-sidebar/external.svg"));
   assert.ok(link.calls.some(([method,label]) => method === "accessibility_label" && label === "Open latest run for daily-backup"));
   const urls = [];
   link.calls.find(([method]) => method === "on_click")[1]({}, {open_url:url => urls.push(url)});
@@ -226,9 +235,6 @@ test("run feedback is inside its own workflow row, not a top banner or another w
   const root = f.view.render(f.cx);
   const scroll = elements.find(el => el.id === "dagu-scroll-workflows");
   const rows = scroll.calls.find(([method]) => method === "children")[1];
-  const descendants = node => [node,...node.calls.filter(([method]) => method === "child" || method === "children")
-    .flatMap(([,value]) => (Array.isArray(value) ? value : [value]).filter(child => child && Array.isArray(child.calls)))
-    .flatMap(descendants)];
   const requested = elements.find(el => el.id === "dagu-feedback-daily-backup");
   const denied = elements.find(el => el.id === "dagu-feedback-other-workflow");
   assert.ok(descendants(rows[0]).some(node => node.calls === requested.calls));
@@ -237,10 +243,39 @@ test("run feedback is inside its own workflow row, not a top banner or another w
   assert.ok(!root.calls.some(([method,node]) => method === "child" && node?.calls === requested.calls));
   assert.ok(!elements.some(el => el.id === "dagu-inspect-run"));
   const link = elements.find(el => el.id === "dagu-receipt-daily-backup");
-  assert.ok(link.calls.some(([method,label]) => method === "child" && label === "Run requested ↗"));
+  assert.ok(descendants(link).some(node => node.calls.some(([method,label]) => method === "child" && label === "Run requested")));
   const urls = [];
   link.calls.find(([method]) => method === "on_click")[1]({}, {open_url:url => urls.push(url)});
   assert.deepEqual(urls,["http://localhost:8080/dag-runs/daily-backup/one-run?workspace=ops"]);
+});
+test("neutral, pending, requested, failed and unknown states share the same fixed footer geometry", () => {
+  const f = fixture();
+  f.view.confirming = null;
+  const workflow = {...f.workflow,schedule:[],latestRun:{name:"daily-backup",dagRunId:"prior",statusLabel:"succeeded",startedAt:new Date().toISOString()}};
+  const detail = "A long run-control explanation that must stay in the tooltip. ".repeat(8);
+  for (const kind of [null,"pending","success","error","unknown"]) {
+    f.view.actions.clear();
+    if (kind) f.view.actions.set(workflow.name,{kind,message:detail,run:kind === "success" || kind === "unknown" ? {name:workflow.name,dagRunId:"new-run"} : null});
+    const elements = captureElements();
+    const row = f.view.workflowCard(workflow,0,{});
+    assert.equal(row.calls.filter(([method]) => method === "child").length,2,kind); // no extra feedback line
+    const footer = elements.find(el => el.id === "dagu-footer-0");
+    const slot = elements.find(el => el.id === "dagu-status-slot-0");
+    assert.ok(footer.calls.some(([method,height]) => method === "h" && height === 27),kind);
+    assert.ok(slot.calls.some(([method,width]) => method === "w" && width === 112),kind);
+    assert.ok(slot.calls.some(([method,height]) => method === "h" && height === 23),kind);
+    if (kind) {
+      const feedback = elements.find(el => el.id === "dagu-feedback-daily-backup");
+      assert.ok(descendants(footer).some(node => node.calls === feedback.calls),kind);
+      assert.ok(feedback.calls.some(([method,hint]) => method === "tooltip" && hint.includes(detail)),kind);
+      assert.ok(!descendants(feedback).some(node => node.calls.some(([method,value]) => method === "child" && value === detail)),kind);
+    }
+  }
+  f.view.confirming = workflow;
+  const elements = captureElements();
+  const row = f.view.workflowCard(workflow,0,{});
+  assert.equal(row.calls.filter(([method]) => method === "child").length,2);
+  assert.ok(elements.find(el => el.id === "dagu-footer-0").calls.some(([method,height]) => method === "h" && height === 27));
 });
 test("Dagu is hidden in the same panel stack as Files and Git, never a permanent block", () => {
   const layout = JSON.parse(readFileSync(new URL("../../layouts/dagu-sidebar.json", import.meta.url)));

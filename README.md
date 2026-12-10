@@ -25,10 +25,10 @@ For **just the panel**, copy only `mods/dagu-sidebar` and add `{"mod":"dagu-side
 
 ## Features
 
-- Up to 12 workflows by latest run (pinned first), with schedule and last-run status/duration. Click the last-run time to open that exact run.
+- Up to 12 workflows by latest run (pinned first), with schedule and last-run status/duration. The last-run link is accent-coloured, underlined and marked with an external-link icon; it opens that exact run.
 - Eight recent runs from the past seven days; 30-second refresh and honest stale/error states.
 - Accessible play icons. Click one to replace it with **Confirm** and a cancel icon in that row. Uses default parameters/profile, a fresh run ID and singleton execution.
-- Starts and refreshes run in the background without replacing the loaded list. Requesting/requested/error feedback stays inside the corresponding workflow row, never in a top banner.
+- Starts and refreshes run in the background without replacing the loaded list. Requesting/requested/error feedback sits beside the last-run time in a fixed-height footer, never in a top banner or extra line. Workflow rows do not grow or shift; full error details remain in tooltips.
 - No automatic starts, stops, schedule changes or retries. An uncertain start blocks another attempt for that workflow in the current view instance.
 - The resolved DAG-directory status line and folder icon open an existing local directory in Explorer/Finder/the native file manager.
 - Workflow/run links open Dagu. Starts require **MCP run-control permission**; a read-only key can still browse.
