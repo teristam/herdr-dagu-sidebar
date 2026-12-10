@@ -5,8 +5,8 @@ import { registerHooks } from "node:module";
 // Link the actual native View class to inert host imports; never launch Herdr or a server.
 globalThis.__daguTestHost = { checking: false, exec: async () => ({}) };
 const sources = {
-  "gpui-kit": "export class View {}; export const div = () => {}; export const svg = () => {};",
-  "gpui-base": "export const Button = {}; export const h_flex = () => {}; export const v_flex = () => {};",
+  "gpui-kit": "export class View {}; export const div = () => globalThis.__daguTestHost.element(); export const svg = path => globalThis.__daguTestHost.element('svg:'+path);",
+  "gpui-base": "export const Button = {new:id => globalThis.__daguTestHost.element(id)}; export const h_flex = () => globalThis.__daguTestHost.element(); export const v_flex = () => globalThis.__daguTestHost.element();",
   "herdr": `export const checking = () => globalThis.__daguTestHost.checking;
     export const exec = (...args) => globalThis.__daguTestHost.exec(...args);
     export const appHome = () => "/herdr";
@@ -90,6 +90,28 @@ test("permission errors stay errors, not success, and mode changes cannot hide a
   await f.settle();
   assert.equal(f.view.action.kind, "error");
   assert.equal(f.calls.length, 1);
+});
+test("workflow trigger is an icon button with an accessible name, not visible Run text", () => {
+  const f = fixture();
+  const elements = [];
+  globalThis.__daguTestHost.element = id => {
+    const node = {id, calls:[]};
+    let proxy;
+    proxy = new Proxy(node, {get(target, key) {
+      if (key in target) return target[key];
+      return (...args) => { target.calls.push([key, ...args]); return proxy; };
+    }});
+    elements.push(node);
+    return proxy;
+  };
+  f.view.handle = {focus(){}};
+  f.view.workflowCard({...f.workflow, latestRun:{statusLabel:"not_started"}, schedule:[]}, 0, {});
+  const button = elements.find(el => el.id === "dagu-run-0");
+  assert.ok(button);
+  assert.ok(button.calls.some(([method,label]) => method === "accessibility_label" && label === "Run daily-backup"));
+  assert.ok(elements.some(el => el.id === "svg:mods/dagu-sidebar/play.svg"));
+  assert.ok(!button.calls.some(([method,label]) => method === "child" && label === "Run"));
+  assert.equal(f.calls.length, 0);
 });
 test("herdr-app check never starts helpers or polling", () => {
   globalThis.__daguTestHost.checking = true;

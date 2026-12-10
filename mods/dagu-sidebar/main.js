@@ -85,11 +85,11 @@ export default class DaguSidebar extends View {
     cx.notify();
   }
 
-  button(id, label, action, t) {
+  button(id, label, action, t, icon = null) {
     return Button.new(`dagu-${id}`).h(27).px(8).rounded(5).flex_none()
       .accessibility_label(label).text_size(12).text_color(t.muted)
       .border_1().border_color(t.border).hover(s => s.bg(t.hover).text_color(t.foreground))
-      .on_click((_event, cx) => action(cx)).child(label);
+      .on_click((_event, cx) => action(cx)).child(icon ? svg(`mods/dagu-sidebar/${icon}.svg`).size(14) : label);
   }
 
   status(run, t) {
@@ -126,7 +126,7 @@ export default class DaguSidebar extends View {
             .truncate().tooltip(`${schedule.tooltip}\nRecurring times use Dagu's configured schedule timezone.`).child(schedule.label))))
       .child(h_flex().w_full().px(12).items_center().gap(8).text_size(11).text_color(t.dim)
         .child(div().flex_1().min_w(0).truncate().tooltip(run?.startedAt || "No runs yet").child(workflow.invalid ? "Invalid definition" : last))
-        .child(this.button(`run-${index}`, "Run", cx => { this.confirming = workflow; this.handle.focus(); cx.notify(); }, t)
+        .child(this.button(`run-${index}`, "Run", cx => { this.confirming = workflow; this.handle.focus(); cx.notify(); }, t, "play").w(28).px(0)
           .disabled(Boolean(blocked)).text_color(blocked ? t.dim : t.accent).accessibility_label(`Run ${workflow.name}`)
           .tooltip(this.unknownNames.has(workflow.name) ? "Previous start outcome is unknown. Check the run in Dagu before reconnecting."
             : active ? "This workflow already has an active run." : "Start once with default parameters — confirmation required")));
